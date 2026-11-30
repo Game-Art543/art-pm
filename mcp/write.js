@@ -70,11 +70,11 @@ export const WRITE_TOOLS = [
     inputSchema: { type: 'object', properties: { project: s('專案編號或名稱'), ids: { type: 'array', items: { type: 'string' } }, dry_run: DRY } }
   },
   {
-    name: 'set_calendar_days', description: '新增或修改行事曆的日子（假日或補班），同一天已存在會覆寫。只有管理員能改。',
+    name: 'set_calendar_days', description: '新增或修改行事曆的日子（假日或補班），同一天已存在會覆寫。管理員和 PM 能改。',
     inputSchema: { type: 'object', properties: { days: { type: 'array', items: { type: 'object', properties: { day: s('YYYY-MM-DD'), type: s('假日 或 補班'), name: s('名稱，例如 元旦') }, required: ['day'] } }, dry_run: DRY }, required: ['days'] }
   },
   {
-    name: 'delete_calendar_days', description: '從行事曆刪除日子（恢復成一般的平日／週末）。只有管理員能改。',
+    name: 'delete_calendar_days', description: '從行事曆刪除日子（恢復成一般的平日／週末）。管理員和 PM 能改。',
     inputSchema: { type: 'object', properties: { days: { type: 'array', items: { type: 'string' }, description: 'YYYY-MM-DD' }, dry_run: DRY }, required: ['days'] }, destructive: true
   },
   { name: 'create_leave', description: '登記請假。請假期間不會排工作，後面的工作自動往後推。', inputSchema: { type: 'object', properties: { ...LEAVE_FIELDS, dry_run: DRY }, required: ['person', 'start'] } },
@@ -84,7 +84,7 @@ export const WRITE_TOOLS = [
 
 export const WRITE_INSTRUCTIONS = `
 這把金鑰可以修改資料（專案、工項、行事曆、休假；其他設定只能查）。修改的規則：
-- 權限跟使用者在網站上一樣（例如行事曆只有管理員能改、PM 只能改自己負責的專案）。
+- 權限跟使用者在網站上一樣（例如 PM 只能改自己負責的專案）。
 - 每次修改都記在網站的修改紀錄，標示〔AI〕。網站上的 Ctrl+Z 不能復原 AI 做的修改。
 - 一次改很多筆、換負責人、改期限等重大修改：先用 dry_run 預覽，把結果和排程影響（哪些工項會延後）告訴使用者，確認後再正式執行。
 - 刪除（工項、專案、行事曆、請假）一定要先取得使用者明確同意。
@@ -498,7 +498,6 @@ export function makeWriters({ sql, Engine, loadAll, fromDb, checkPerson, taskOut
         return { day: d.day, type, name: String(d.name || '') };
       });
       if (!rows.length) throw new UserError('days 不能是空的。');
-      if (me.role !== '管理員') throw new UserError('只有管理員能修改行事曆。');
       const r = await tx`insert into public.calendar ${tx(rows)} on conflict (day) do update set type = excluded.type, name = excluded.name returning day::text as day`;
       const A = await loadAll(tx);
       return finish(a.dry_run, { saved_days: r.map((x) => x.day), impact: impact(D, A) });
@@ -508,7 +507,6 @@ export function makeWriters({ sql, Engine, loadAll, fromDb, checkPerson, taskOut
       const D = await loadAll(tx);
       const days = (a.days || []).filter(isDate);
       if (!days.length) throw new UserError('days 要是 YYYY-MM-DD 的清單。');
-      if (me.role !== '管理員') throw new UserError('只有管理員能修改行事曆。');
       const r = await tx`delete from public.calendar where day in ${tx(days)} returning day::text as day, type, name`;
       const A = await loadAll(tx);
       return finish(a.dry_run, { deleted: r, not_found: days.filter((d) => !r.some((x) => x.day === d)), impact: impact(D, A) });
