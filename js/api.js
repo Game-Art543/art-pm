@@ -989,13 +989,13 @@ var API = (function () {
   function listTokens() {
     return sb.from('api_tokens').select('id,email,label,prefix,scope,created_at,last_used_at,revoked_at').order('created_at', { ascending: false }).then(chk).catch(function (e) { throw err(e); });
   }
-  function createToken(label) {
+  function createToken(label, scope) {
     var b = new Uint8Array(32); crypto.getRandomValues(b);
     var token = 'artpm_' + btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     return crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)).then(function (h) {
       var hex = Array.prototype.map.call(new Uint8Array(h), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
-      return sb.rpc('create_api_token', { p_label: label || '', p_hash: hex, p_prefix: token.slice(0, 12) });
-    }).then(chk).then(function (id) { return { id: id, token: token }; }).catch(function (e) { throw err(e); });
+      return sb.rpc('create_api_token', { p_label: label || '', p_hash: hex, p_prefix: token.slice(0, 12), p_scope: scope === 'write' ? 'write' : 'read' });
+    }).then(chk).then(function (id) { return { id: id, token: token, scope: scope === 'write' ? 'write' : 'read' }; }).catch(function (e) { throw err(e); });
   }
   function revokeToken(id) { return sb.rpc('revoke_api_token', { p_id: id }).then(chk).catch(function (e) { throw err(e); }); }
 

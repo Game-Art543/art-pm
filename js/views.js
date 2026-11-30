@@ -1693,10 +1693,11 @@ function setApi(box) {
   var fmt = function (v) { return v ? new Date(new Date(v).getTime() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '—'; };
   var h = '<div class="card pad" style="max-width:900px"><b style="font-size:15px">讓 AI 工具查詢專案資料（MCP）</b>' +
     '<div class="hint" style="margin:6px 0 12px;line-height:1.7">建立金鑰後設定到 Claude Code 或 Codex，就能用對話的方式查專案進度、誰有空、哪些工項會延遲。<br>' +
-    '・目前<b>只能查詢、不能修改</b>。AI 看得到的資料跟你在網站上看得到的一樣。<br>' +
+    '・<b>唯讀</b>金鑰只能查詢；<b>可修改</b>金鑰還能新增、修改、刪除專案與工項，以及行事曆、休假（其他設定只能查）。權限跟你在網站上一樣，AI 做的修改會在修改紀錄標示〔AI〕，網站的 Ctrl+Z 不能復原。<br>' +
     '・金鑰等同你的帳號，<b>只會顯示一次</b>，請不要傳給別人或貼到公開的地方；不用了、或懷疑外流時請立刻停用。<br>' +
     '・只有管理員和 PM 能建立；你不再是管理員或 PM 時，你的金鑰會自動失效。</div>' +
-    '<div class="form" style="grid-template-columns:minmax(200px,360px) auto;align-items:end"><label>金鑰名稱<input class="field" id="apiLabel" maxlength="60" placeholder="例如：我的筆電 Claude Code"></label><div><button class="btn primary" id="apiNew">建立金鑰</button></div></div></div>';
+    '<div class="form" style="grid-template-columns:minmax(200px,360px) minmax(160px,220px) auto;align-items:end"><label>金鑰名稱<input class="field" id="apiLabel" maxlength="60" placeholder="例如：我的筆電 Claude Code"></label>' +
+    '<label>權限<select class="field" id="apiScope"><option value="read">唯讀：只能查詢</option><option value="write">可修改</option></select></label><div><button class="btn primary" id="apiNew">建立金鑰</button></div></div></div>';
   h += '<div class="card pad" style="max-width:900px;margin-top:14px"><b style="font-size:15px">' + (isAdmin() ? '所有金鑰' : '我的金鑰') + '</b><div id="apiList" class="muted" style="margin-top:8px">讀取中…</div></div>';
   h += '<div class="card pad" style="max-width:900px;margin-top:14px"><b style="font-size:15px">設定方式</b><div class="hint" style="margin:4px 0 6px">伺服器網址：<code>' + esc(API.mcpUrl()) + '</code>。建立金鑰時會顯示已填好金鑰的版本。</div>' + mcpSetup('') + '</div>';
   box.innerHTML = h;
@@ -1722,10 +1723,12 @@ function setApi(box) {
   $('#apiNew').addEventListener('click', function () {
     var label = $('#apiLabel').value.trim();
     if (!label) { toast('請先填金鑰名稱，方便之後辨認是哪台電腦在用', true); $('#apiLabel').focus(); return; }
+    var scope = $('#apiScope').value;
+    if (scope === 'write' && !confirm('「可修改」的金鑰能讓 AI 新增、修改、刪除專案、工項、行事曆和休假（權限跟你一樣）。\nAI 修改前會先預覽並問你，但請確認你了解風險。確定建立？')) return;
     busy(true);
-    call('createToken', label).then(function (r) {
+    call('createToken', label, scope).then(function (r) {
       busy(false); $('#apiLabel').value = ''; load();
-      var m = modal('<h3>金鑰已建立</h3><div class="box w" style="margin:8px 0">這把金鑰<b>只會顯示這一次</b>，關閉後就看不到了。請現在完成設定，或複製到安全的地方。</div>' +
+      var m = modal('<h3>金鑰已建立（' + (r.scope === 'write' ? '可修改' : '唯讀') + '）</h3><div class="box w" style="margin:8px 0">這把金鑰<b>只會顯示這一次</b>，關閉後就看不到了。請現在完成設定，或複製到安全的地方。</div>' +
         '<div class="codebox"><pre id="apiTok">' + esc(r.token) + '</pre><button class="btn sm" data-copy="' + esc(r.token) + '">複製金鑰</button></div>' +
         '<div style="margin-top:12px">' + mcpSetup(r.token) + '</div><div class="mfoot"><button class="btn primary" id="apiDone">我已經複製好了</button></div>');
       m.style.maxWidth = '760px';
@@ -1796,7 +1799,7 @@ var HELP = {
     ['相依與排程', ['<b>前置工項</b>：前置完成後這項才能開始。可以在表格的前置格選，或在甘特圖拖曳工項右側的小圓點到另一個工項。', '<b>等前置完成後</b>幾天：前置完成後要隔幾個工作天才開始（例如等審核）。', '<b>排程方式</b>：「排隊」會佔用負責人的時間，同一人的工作依序排；「平行」不佔時間（例如監修、外包）。', '<b>協力</b>：可以複選內部人員和外包。內部人員會跟負責人一起被排進時間（他的其他工作會往後排）；外包只是記錄，不影響排程。', '<b>標籤</b>：一個工項可以有多個標籤，用逗號分開。輸入時會列出相似的舊標籤，選舊的可以避免同一件事有好幾種寫法；同一個標籤在各處都是同一個顏色。主表格上方可以用標籤篩選。', '甘特圖上拖曳整條＝設定最早開始日；拖右邊緣＝改天數。工項那一列背景的綠色斜線是負責人或協力的請假日（滑鼠移到長條上可以看是誰、什麼假）。', '「<b>人員排程</b>」的時間軸也可以直接拖曳：拖整條改開始日、拉右邊緣改天數，方便一次看所有人的負載再調整。', '<b>工作順序</b>由系統自動決定，不看建立順序：① 趕期限的（離出版日／期限只剩幾個工作天就得開始，天數在「設定 → 一般設定」調整）→ ② 完成後有其他人的工作在等的 → ③ 期限較早的（沒填期限的工作，會依下游工作的期限往前推算）→ ④ 其他。想讓某項提前，就設定它的期限。', '同一個人在同一個專案、同一個群組的工作（例如同一次套用的範本），會照建立順序（範本步驟）做，不會被後面的步驟插隊；整組會依最急的那一項跟其他工作比先後。', '排第一的工作在等前置時，系統會把空檔內做得完的其他工作先排進來，不會讓排第一的工作晚開始。', '這只是預設建議：本人可以隨時先開始任何一項，也可以同時進行好幾項。「人員排程」點人名可以看每個人的順序和排序依據。', '<b>換負責人</b>：工項詳細的負責旁按「找有空的人」，會列出每個人接手後這項何時完成、四週負載、最早空檔，以及會讓他手上幾項工作延後。']],
     ['驗收', ['美術送驗收後，你的「我的工作」最上面會出現「<b>等你驗收</b>」，側欄也會顯示數字。', '確認沒問題按「確認完成」；需要修改按「退回修改」，工項會回到進行中，完成度重新回報。', '管理員可以在「設定 → 人員」幫你設定<b>管理專案</b>，設定後只會收到那些專案的驗收。']],
     ['休假與人力', ['「人員排程」右上「<b>登記休假</b>」，休假期間不會排工作，後面的工作會自動往後推。', '「下載個人排程表」可以一次下載所有人的排程 Excel，也能快速選考核年度。']],
-    ['用 AI 工具查詢（Claude Code、Codex）', ['「設定 → <b>API 金鑰</b>」建立金鑰，照畫面上的步驟設定到 Claude Code 或 Codex，就能直接問「黑色基因有哪些工項會超過出版日？」「誰下週有空接 3 天的立繪？」「小朱接下來的工作順序和原因？」。', '目前<b>只能查詢、不能修改</b>，看得到的資料跟你在網站上一樣；要修改請回到網站操作。', '金鑰等同你的帳號，只顯示一次。換電腦或懷疑外流時，在同一頁按「停用」，再建立新的。']],
+    ['用 AI 工具查詢（Claude Code、Codex）', ['「設定 → <b>API 金鑰</b>」建立金鑰，照畫面上的步驟設定到 Claude Code 或 Codex，就能直接問「黑色基因有哪些工項會超過出版日？」「誰下週有空接 3 天的立繪？」「小朱接下來的工作順序和原因？」。', '建立時可選<b>唯讀</b>或<b>可修改</b>。可修改的金鑰能用對話新增、修改、刪除專案與工項（例如「幫 cr093 套用 SSR 角色標準流程，出版日 3/20」「把 T00130 改給昱萱」），以及行事曆、休假；其他設定只能查。', 'AI 改東西前會先預覽影響（哪些工項會延後）再問你；刪除一定會先徵求同意。AI 做的修改在修改紀錄會標示〔AI〕，網站的 Ctrl+Z 不能復原，需要時請請 AI 改回來。', '權限跟你在網站上一樣（例如行事曆只有管理員能改）。金鑰等同你的帳號，只顯示一次。換電腦或懷疑外流時，在同一頁按「停用」，再建立新的。']],
     ['每天花一分鐘看首頁', ['首頁會列出各專案進度、所有警示，以及七天內預計完成的工項。', '每一項都有完成度進度條：直線是照計畫應有的進度，條變紅代表比應有進度少 15% 以上。「未回報」可以提醒負責人更新。']]
   ],
   '管理員': [

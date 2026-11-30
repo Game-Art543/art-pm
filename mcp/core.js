@@ -5,9 +5,11 @@
 // 權限：每個請求都在唯讀交易裡，以金鑰主人的身分（role=authenticated + email）查詢，
 //       資料庫的 RLS 權限規則跟他在網站上完全一樣；金鑰主人不再是管理員或 PM 時，金鑰自動失效。
 
-const SERVER = { name: 'art-pm', title: '美術專案管理', version: '1.0.0' };
+import { makeWriters, WRITE_TOOLS, WRITE_INSTRUCTIONS, UserError } from './write.js';
+
+const SERVER = { name: 'art-pm', title: '美術專案管理', version: '2.0.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const INSTRUCTIONS = `這是公司「美術專案管理」網站（https://kia-wang-tech.github.io/art-pm/）的資料，目前只能查詢、不能修改。
+const INSTRUCTIONS = `這是公司「美術專案管理」網站（https://kia-wang-tech.github.io/art-pm/）的資料。
 名詞：
 - 專案 → 工項（task，編號 T00001）。工項有負責人（owner）、協力（helper）、分類、天數、前置工項（preds，前置完成後才能開始）。
 - 狀態：未開始、進行中、待驗收、完成、暫停、取消。
@@ -16,7 +18,8 @@ const INSTRUCTIONS = `這是公司「美術專案管理」網站（https://kia-w
 - 時間單位是工作天（可有小數），週末和行事曆假日不算、補班算；請假和每人每月保留天數會扣掉可用時間。
 - 預計開始／完成（start / end）是系統依相依與每人工作量即時推算的，不是人工填的；出版日（release）是期限；基準（baseline）是建立時的預計完成日，用來看延遲。
 - 工作順序由系統決定：趕期限 → 下游有其他人在等 → 期限先後；同一人同專案同群組照建立順序。
-回答時請用繁體中文，日期用 YYYY-MM-DD 或 M/D；要修改資料請使用者到網站操作。`;
+回答時請用繁體中文，日期用 YYYY-MM-DD 或 M/D。`;
+const READONLY_NOTE = '\n這把金鑰是唯讀的，不能修改資料；要修改請使用者到網站操作，或建立「可修改」的金鑰。';
 
 const RO = { readOnlyHint: true, openWorldHint: false };
 const str = (d) => ({ type: 'string', description: d });
@@ -77,7 +80,6 @@ const dstr = (v) => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 const splitList = (s) => String(s || '').split(/\s*[,，、;；]\s*/).map((x) => x.trim()).filter(Boolean);
 
-class UserError extends Error {}
 
 export function makeHandler({ sql, Engine, now }) {
   const today = now || todayTW;
@@ -108,7 +110,7 @@ export function makeHandler({ sql, Engine, now }) {
       await tx`set local role authenticated`;
       const [me] = await tx`select public.my_role() as role, public.my_name() as name`;
       if (!me || !['管理員', 'PM'].includes(me.role)) throw new UserError('這把金鑰的主人目前不是管理員或 PM，金鑰已失效。');
-      return fn(tx, { ...me, email: tok.email, label: tok.label });
+      return fn(tx, { ...me, email: tok.email, label: tok.label, scope: tok.scope });
     });
   }
 
@@ -208,7 +210,7 @@ export function makeHandler({ sql, Engine, now }) {
   /* ---------------- 工具 ---------------- */
   const H = {
     async whoami(tx, me) {
-      return { email: me.email, name: me.name || '（人員表沒有這個 Email）', role: me.role, token: me.label || '（未命名）', today: today(), access: '唯讀' };
+      return { email: me.email, name: me.name || '（人員表沒有這個 Email）', role: me.role, token: me.label || '（未命名）', today: today(), access: me.scope === 'write' ? '可修改（專案、工項、行事曆、休假）' : '唯讀' };
     },
 
     async list_projects(tx, me, a) {
@@ -432,6 +434,8 @@ export function makeHandler({ sql, Engine, now }) {
     }
   };
 
+  const { WH, asWriter } = makeWriters({ sql, Engine, loadAll, fromDb, checkPerson, taskOut, findProject });
+
   /* ---------------- MCP（Streamable HTTP，只用 JSON 回應） ---------------- */
   const json = (body, status = 200, extra = {}) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...extra } });
   const rpcErr = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
@@ -445,19 +449,19 @@ export function makeHandler({ sql, Engine, now }) {
       switch (method) {
         case 'initialize': {
           const v = PROTOCOLS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOLS[0];
-          result = { protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: INSTRUCTIONS };
+          result = { protocolVersion: v, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER, instructions: INSTRUCTIONS + (tok.scope === 'write' ? WRITE_INSTRUCTIONS : READONLY_NOTE) };
           break;
         }
         case 'ping': result = {}; break;
-        case 'tools/list': result = { tools: TOOLS }; break;
+        case 'tools/list': result = { tools: tok.scope === 'write' ? TOOLS.concat(WRITE_TOOLS) : TOOLS }; break;
         case 'tools/call': {
-          const fn = H[params.name];
-          if (!fn) return rpcErr(id, -32602, '沒有這個工具：' + params.name);
+          const fn = H[params.name], wf = WH[params.name];
+          if (!fn && !wf) return rpcErr(id, -32602, '沒有這個工具：' + params.name);
           try {
-            const data = await asUser(tok, (tx, me) => fn(tx, me, params.arguments || {}));
+            const data = fn ? await asUser(tok, (tx, me) => fn(tx, me, params.arguments || {})) : await asWriter(tok, (tx, me) => wf(tx, me, params.arguments || {}));
             result = { content: [{ type: 'text', text: JSON.stringify(data) }] };
           } catch (e) {
-            const m = e instanceof UserError ? e.message : '查詢失敗：' + (e && e.message ? e.message : String(e));
+            const m = e instanceof UserError ? e.message : (wf ? '修改失敗，沒有存檔：' : '查詢失敗：') + (e && e.message ? e.message : String(e));
             if (!(e instanceof UserError)) console.error(params.name, e);
             result = { content: [{ type: 'text', text: m }], isError: true };
           }
