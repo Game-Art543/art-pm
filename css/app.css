@@ -558,3 +558,7 @@ body.colresize { cursor: col-resize; user-select: none; }
 .cattbl thead th { position: sticky; top: 0; z-index: 2; background: var(--surface2); }
 /* 專案主表格：篩選列固定在上方，只有工項列表捲動 */
 .content:not(.flush) > .toolbar.stick { position: sticky; top: -16px; z-index: 7; background: var(--bg); margin-top: -16px; padding-top: 16px; box-shadow: 0 1px 0 var(--line); }
+/* API 金鑰：可複製的程式碼區塊 */
+.codebox { display: flex; gap: 8px; align-items: flex-start; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.codebox pre { flex: 1; margin: 0; font: 12.5px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+.codebox .btn { flex: none; }

@@ -983,6 +983,22 @@ var API = (function () {
     return sb.from('audit_log').select('*').order('at', { ascending: false }).limit(limit || 300).then(chk).catch(function (e) { throw err(e); });
   }
 
+  /* ---------------- API 金鑰（MCP） ---------------- */
+  // 金鑰在瀏覽器產生，只把 SHA-256 雜湊存進資料庫；金鑰本身只顯示給使用者一次
+  function mcpUrl() { return String(window.PM_CONFIG.supabaseUrl || '').replace(/\/$/, '') + '/functions/v1/mcp'; }
+  function listTokens() {
+    return sb.from('api_tokens').select('id,email,label,prefix,scope,created_at,last_used_at,revoked_at').order('created_at', { ascending: false }).then(chk).catch(function (e) { throw err(e); });
+  }
+  function createToken(label) {
+    var b = new Uint8Array(32); crypto.getRandomValues(b);
+    var token = 'artpm_' + btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)).then(function (h) {
+      var hex = Array.prototype.map.call(new Uint8Array(h), function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+      return sb.rpc('create_api_token', { p_label: label || '', p_hash: hex, p_prefix: token.slice(0, 12) });
+    }).then(chk).then(function (id) { return { id: id, token: token }; }).catch(function (e) { throw err(e); });
+  }
+  function revokeToken(id) { return sb.rpc('revoke_api_token', { p_id: id }).then(chk).catch(function (e) { throw err(e); }); }
+
   /* ---------------- 個人排程表（下載 Excel，沿用舊格式） ---------------- */
   /* opts = { names: [只匯出這些人], file: 檔名 }；會一併讀取期間內已封存的工項 */
   function exportPersonal(from, to, opts) {
@@ -1359,7 +1375,7 @@ var API = (function () {
     getData: function (opts) { return loadAll().then(function () { return snapshot(opts && opts.history); }).catch(function (e) { throw err(e); }); },
     saveTask: mine(saveTask), setStatus: mine(setStatus), previewTask: previewTask, suggestOwners: suggestOwners, urgentDays: urgentDays, deleteTask: mine(deleteTask), reorderQueue: mine(reorderQueue),
     applyTemplate: mine(applyTemplate), bulkAdd: mine(bulkAdd), bulkStatus: mine(bulkStatus), saveProject: mine(saveProject), capacity: capacity, applyUndo: mine(applyUndo), onUndoable: onUndoable, saveCategory: mine(saveCategory), deleteCategory: mine(deleteCategory), countCategory: countCategory, savePersonTypes: mine(savePersonTypes), deletePersonType: mine(deletePersonType), previewAssign: previewAssign, autoAssignTasks: mine(autoAssignTasks), deleteProject: mine(deleteProject), countProjectTasks: countProjectTasks, resetBaseline: mine(resetBaseline), resetBaselineIds: mine(resetBaselineIds), replanProject: mine(replanProject),
-    saveLeave: mine(saveLeave), exportPersonal: exportPersonal, getLog: getLog, getTaskLog: getTaskLog, parseWorkbook: parseWorkbook, importPayload: mine(importPayload),
+    saveLeave: mine(saveLeave), exportPersonal: exportPersonal, getLog: getLog, getTaskLog: getTaskLog, listTokens: listTokens, createToken: createToken, revokeToken: revokeToken, mcpUrl: mcpUrl, parseWorkbook: parseWorkbook, importPayload: mine(importPayload),
     adminData: adminData, refresh: refresh, saveSetting: mine(saveSetting), savePerson: mine(savePerson), deletePerson: mine(deletePerson),
     saveDay: mine(saveDay), saveDays: mine(saveDays), deleteDay: mine(deleteDay), saveTemplate: mine(saveTemplate), deleteTemplate: mine(deleteTemplate), deleteLeave: mine(deleteLeave),
     tagColors: function () { return cache.tagColors || {}; }, getReminderLog: getReminderLog, saveVendor: mine(saveVendor), deleteVendor: mine(deleteVendor), ensureTags: mine(ensureTags), setManagedProjects: mine(setManagedProjects), periods: periods, loadArchived: loadArchived, archivedCached: function (l) { return archCache[l] || null; }, archivePeriod: mine(archivePeriod), unarchivePeriod: mine(unarchivePeriod),

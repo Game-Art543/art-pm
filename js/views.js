@@ -982,16 +982,16 @@ function openDeleteProject(p) {
 }
 
 /* ---------------- 設定 ---------------- */
-var SET_TABS = [['general', '一般設定', true], ['people', '人員', false], ['vendors', '外包', false], ['categories', '工項分類', true], ['templates', '範本', false], ['calendar', '行事曆', false], ['leaves', '休假', false], ['remind', '提醒通知', true], ['years', '年度封存', true], ['import', '匯入與還原', true], ['log', '修改紀錄', false]];
+var SET_TABS = [['general', '一般設定', true], ['people', '人員', false], ['vendors', '外包', false], ['categories', '工項分類', true], ['templates', '範本', false], ['calendar', '行事曆', false], ['leaves', '休假', false], ['remind', '提醒通知', true], ['years', '年度封存', true], ['import', '匯入與還原', true], ['log', '修改紀錄', false], ['api', 'API 金鑰', 'pm']];
 function adminRefresh() { S.data = API.refresh(S.data.history); index(); }
 function renderSettings(c) {
   setTitle('<span class="t">設定</span>');
   if (S.data.sheetUrl) setActions('<a class="btn ghost hide-m" target="_blank" href="' + esc(S.data.sheetUrl) + '">資料庫後台</a>');
-  var tabs = SET_TABS.filter(function (t) { return !t[2] || isAdmin(); });
+  var tabs = SET_TABS.filter(function (t) { return !t[2] || isAdmin() || (t[2] === 'pm' && isPM()); });
   var tab = S.route.tab && tabs.some(function (t) { return t[0] === S.route.tab; }) ? S.route.tab : tabs[0][0];
   c.innerHTML = '<div class="subtabs">' + tabs.map(function (t) { return '<button data-at="' + t[0] + '" class="' + (t[0] === tab ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</div><div id="adminBody" style="max-width:1200px"></div>';
   $$('[data-at]', c).forEach(function (b) { b.addEventListener('click', function () { go('settings/' + b.dataset.at); }); });
-  ({ general: setGeneral, people: setPeople, vendors: setVendors, categories: setCategories, calendar: setCalendar, templates: setTemplates, leaves: setLeaves, remind: setRemind, years: setYears, import: setImport, log: setLog })[tab]($('#adminBody'));
+  ({ general: setGeneral, people: setPeople, vendors: setVendors, categories: setCategories, calendar: setCalendar, templates: setTemplates, leaves: setLeaves, remind: setRemind, years: setYears, import: setImport, log: setLog, api: setApi })[tab]($('#adminBody'));
 }
 function ro() { return isAdmin() ? '' : '<div class="box">只有管理員能修改這裡的資料，你目前只能檢視。</div>'; }
 
@@ -1669,6 +1669,73 @@ function setLog(box) {
   }).catch(function (e) { box.innerHTML = '<div class="box d">' + esc(e.message) + '</div>'; });
 }
 
+/* ---------------- API 金鑰：讓 Claude Code、Codex 透過 MCP 查詢資料（管理員、PM） ---------------- */
+function mcpSetup(token) {
+  var url = API.mcpUrl(), t = token || '<你的金鑰>';
+  return [
+    ['Claude Code', '在終端機執行一次（--scope user＝所有資料夾都能用）：', 'claude mcp add --transport http --scope user art-pm ' + url + ' --header "Authorization: Bearer ' + t + '"', '之後在 Claude Code 輸入 /mcp 確認 art-pm 已連線，就可以直接問「黑色基因還有哪些工項會超過出版日？」。'],
+    ['Codex', '① 把金鑰存成環境變數（Windows 在命令提示字元執行，之後開新的終端機才會生效）：', 'setx ART_PM_TOKEN "' + t + '"', ''],
+    ['', '② 在 Codex 設定檔 ~/.codex/config.toml（Windows：C:\\Users\\你的帳號\\.codex\\config.toml）加上：', '[mcp_servers.art-pm]\nurl = "' + url + '"\nbearer_token_env_var = "ART_PM_TOKEN"', '存檔後重新開啟 Codex，輸入 /mcp 確認。']
+  ].map(function (r, i) {
+    return (r[0] ? '<div style="margin-top:' + (i ? 14 : 4) + 'px"><b>' + r[0] + '</b></div>' : '') + '<div class="hint" style="margin:4px 0">' + esc(r[1]) + '</div>' +
+      '<div class="codebox"><pre>' + esc(r[2]) + '</pre><button class="btn sm" data-copy="' + esc(r[2]) + '">複製</button></div>' + (r[3] ? '<div class="hint" style="margin-top:4px">' + esc(r[3]) + '</div>' : '');
+  }).join('');
+}
+function bindCopy(root) {
+  $$('[data-copy]', root).forEach(function (b) {
+    b.addEventListener('click', function () {
+      var txt = b.dataset.copy;
+      (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function () { toast('已複製'); }, function () { window.prompt('請手動複製：', txt); });
+    });
+  });
+}
+function setApi(box) {
+  var fmt = function (v) { return v ? new Date(new Date(v).getTime() + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '—'; };
+  var h = '<div class="card pad" style="max-width:900px"><b style="font-size:15px">讓 AI 工具查詢專案資料（MCP）</b>' +
+    '<div class="hint" style="margin:6px 0 12px;line-height:1.7">建立金鑰後設定到 Claude Code 或 Codex，就能用對話的方式查專案進度、誰有空、哪些工項會延遲。<br>' +
+    '・目前<b>只能查詢、不能修改</b>。AI 看得到的資料跟你在網站上看得到的一樣。<br>' +
+    '・金鑰等同你的帳號，<b>只會顯示一次</b>，請不要傳給別人或貼到公開的地方；不用了、或懷疑外流時請立刻停用。<br>' +
+    '・只有管理員和 PM 能建立；你不再是管理員或 PM 時，你的金鑰會自動失效。</div>' +
+    '<div class="form" style="grid-template-columns:minmax(200px,360px) auto;align-items:end"><label>金鑰名稱<input class="field" id="apiLabel" maxlength="60" placeholder="例如：我的筆電 Claude Code"></label><div><button class="btn primary" id="apiNew">建立金鑰</button></div></div></div>';
+  h += '<div class="card pad" style="max-width:900px;margin-top:14px"><b style="font-size:15px">' + (isAdmin() ? '所有金鑰' : '我的金鑰') + '</b><div id="apiList" class="muted" style="margin-top:8px">讀取中…</div></div>';
+  h += '<div class="card pad" style="max-width:900px;margin-top:14px"><b style="font-size:15px">設定方式</b><div class="hint" style="margin:4px 0 6px">伺服器網址：<code>' + esc(API.mcpUrl()) + '</code>。建立金鑰時會顯示已填好金鑰的版本。</div>' + mcpSetup('') + '</div>';
+  box.innerHTML = h;
+  bindCopy(box);
+  var load = function () {
+    call('listTokens').then(function (rows) {
+      var el = $('#apiList'); if (!el) return;
+      el.className = '';
+      el.innerHTML = rows.length ? '<table class="grid2"><thead><tr><th>名稱</th><th>金鑰開頭</th>' + (isAdmin() ? '<th>建立者</th>' : '') + '<th>權限</th><th>建立時間</th><th>最後使用</th><th style="width:90px"></th></tr></thead><tbody>' + rows.map(function (r) {
+        return '<tr' + (r.revoked_at ? ' class="faint"' : '') + '><td>' + esc(r.label || '（未命名）') + '</td><td><code>' + esc(r.prefix) + '…</code></td>' + (isAdmin() ? '<td>' + esc(r.email) + '</td>' : '') +
+          '<td>' + (r.scope === 'write' ? '可修改' : '唯讀') + '</td><td>' + fmt(r.created_at) + '</td><td>' + fmt(r.last_used_at) + '</td><td>' +
+          (r.revoked_at ? '已停用' : '<button class="btn sm danger" data-revoke="' + r.id + '">停用</button>') + '</td></tr>';
+      }).join('') + '</tbody></table>' : '<div class="list empty">還沒有金鑰。</div>';
+      $$('[data-revoke]', el).forEach(function (b) {
+        b.addEventListener('click', function () {
+          if (!confirm('停用後，用這把金鑰設定的 AI 工具會立刻無法連線，而且不能再啟用。確定停用？')) return;
+          busy(true); call('revokeToken', +b.dataset.revoke).then(function () { busy(false); toast('已停用'); load(); }).catch(fail);
+        });
+      });
+    }).catch(function (e) { var el = $('#apiList'); if (el) el.innerHTML = '<div class="box d">' + esc(e.message) + '</div>'; });
+  };
+  load();
+  $('#apiNew').addEventListener('click', function () {
+    var label = $('#apiLabel').value.trim();
+    if (!label) { toast('請先填金鑰名稱，方便之後辨認是哪台電腦在用', true); $('#apiLabel').focus(); return; }
+    busy(true);
+    call('createToken', label).then(function (r) {
+      busy(false); $('#apiLabel').value = ''; load();
+      var m = modal('<h3>金鑰已建立</h3><div class="box w" style="margin:8px 0">這把金鑰<b>只會顯示這一次</b>，關閉後就看不到了。請現在完成設定，或複製到安全的地方。</div>' +
+        '<div class="codebox"><pre id="apiTok">' + esc(r.token) + '</pre><button class="btn sm" data-copy="' + esc(r.token) + '">複製金鑰</button></div>' +
+        '<div style="margin-top:12px">' + mcpSetup(r.token) + '</div><div class="mfoot"><button class="btn primary" id="apiDone">我已經複製好了</button></div>');
+      m.style.maxWidth = '760px';
+      bindCopy(m);
+      $('.mask').removeEventListener('click', closeModal);
+      $('#apiDone').addEventListener('click', closeModal);
+    }).catch(fail);
+  });
+}
+
 /* ---------------- 其他人修改時自動更新 ---------------- */
 API.onUndoable(recordUndo);
 API.onChange(function (ev) {
@@ -1729,6 +1796,7 @@ var HELP = {
     ['相依與排程', ['<b>前置工項</b>：前置完成後這項才能開始。可以在表格的前置格選，或在甘特圖拖曳工項右側的小圓點到另一個工項。', '<b>等前置完成後</b>幾天：前置完成後要隔幾個工作天才開始（例如等審核）。', '<b>排程方式</b>：「排隊」會佔用負責人的時間，同一人的工作依序排；「平行」不佔時間（例如監修、外包）。', '<b>協力</b>：可以複選內部人員和外包。內部人員會跟負責人一起被排進時間（他的其他工作會往後排）；外包只是記錄，不影響排程。', '<b>標籤</b>：一個工項可以有多個標籤，用逗號分開。輸入時會列出相似的舊標籤，選舊的可以避免同一件事有好幾種寫法；同一個標籤在各處都是同一個顏色。主表格上方可以用標籤篩選。', '甘特圖上拖曳整條＝設定最早開始日；拖右邊緣＝改天數。工項那一列背景的綠色斜線是負責人或協力的請假日（滑鼠移到長條上可以看是誰、什麼假）。', '「<b>人員排程</b>」的時間軸也可以直接拖曳：拖整條改開始日、拉右邊緣改天數，方便一次看所有人的負載再調整。', '<b>工作順序</b>由系統自動決定，不看建立順序：① 趕期限的（離出版日／期限只剩幾個工作天就得開始，天數在「設定 → 一般設定」調整）→ ② 完成後有其他人的工作在等的 → ③ 期限較早的（沒填期限的工作，會依下游工作的期限往前推算）→ ④ 其他。想讓某項提前，就設定它的期限。', '同一個人在同一個專案、同一個群組的工作（例如同一次套用的範本），會照建立順序（範本步驟）做，不會被後面的步驟插隊；整組會依最急的那一項跟其他工作比先後。', '排第一的工作在等前置時，系統會把空檔內做得完的其他工作先排進來，不會讓排第一的工作晚開始。', '這只是預設建議：本人可以隨時先開始任何一項，也可以同時進行好幾項。「人員排程」點人名可以看每個人的順序和排序依據。', '<b>換負責人</b>：工項詳細的負責旁按「找有空的人」，會列出每個人接手後這項何時完成、四週負載、最早空檔，以及會讓他手上幾項工作延後。']],
     ['驗收', ['美術送驗收後，你的「我的工作」最上面會出現「<b>等你驗收</b>」，側欄也會顯示數字。', '確認沒問題按「確認完成」；需要修改按「退回修改」，工項會回到進行中，完成度重新回報。', '管理員可以在「設定 → 人員」幫你設定<b>管理專案</b>，設定後只會收到那些專案的驗收。']],
     ['休假與人力', ['「人員排程」右上「<b>登記休假</b>」，休假期間不會排工作，後面的工作會自動往後推。', '「下載個人排程表」可以一次下載所有人的排程 Excel，也能快速選考核年度。']],
+    ['用 AI 工具查詢（Claude Code、Codex）', ['「設定 → <b>API 金鑰</b>」建立金鑰，照畫面上的步驟設定到 Claude Code 或 Codex，就能直接問「黑色基因有哪些工項會超過出版日？」「誰下週有空接 3 天的立繪？」「小朱接下來的工作順序和原因？」。', '目前<b>只能查詢、不能修改</b>，看得到的資料跟你在網站上一樣；要修改請回到網站操作。', '金鑰等同你的帳號，只顯示一次。換電腦或懷疑外流時，在同一頁按「停用」，再建立新的。']],
     ['每天花一分鐘看首頁', ['首頁會列出各專案進度、所有警示，以及七天內預計完成的工項。', '每一項都有完成度進度條：直線是照計畫應有的進度，條變紅代表比應有進度少 15% 以上。「未回報」可以提醒負責人更新。']]
   ],
   '管理員': [
