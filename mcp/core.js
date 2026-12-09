@@ -9,7 +9,7 @@ import { makeWriters, WRITE_TOOLS, WRITE_INSTRUCTIONS, UserError } from './write
 
 const SERVER = { name: 'art-pm', title: '美術專案管理', version: '2.0.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
-const INSTRUCTIONS = `這是公司「美術專案管理」網站（https://kia-wang-tech.github.io/art-pm/）的資料。
+const INSTRUCTIONS = `這是公司「美術專案管理」網站（https://game-art543.github.io/art-pm/）的資料。
 名詞：
 - 專案 → 工項（task，編號 T00001）。工項有負責人（owner）、協力（helper）、分類、天數、前置工項（preds，前置完成後才能開始）。
 - 狀態：未開始、進行中、待驗收、完成、暫停、取消。
