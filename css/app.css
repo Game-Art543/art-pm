@@ -138,6 +138,9 @@ select.field { padding-right: 26px; max-width: 220px; }
 .bgrp.closed .grp-h .tg svg { transform: rotate(-90deg); }
 .grp-h .name { font-size: 16px; font-weight: 700; }
 .grp-h .cnt { color: var(--ink3); font-size: 13px; }
+.grp-h .ren { border: 0; background: none; padding: 3px; border-radius: 4px; color: var(--ink3); display: grid; place-items: center; cursor: pointer; margin-left: -6px; }
+.grp-h .ren:hover { background: var(--hover); color: var(--ink); }
+.grp-h .ren svg { width: 15px; height: 15px; }
 .battery { display: flex; height: 8px; border-radius: 4px; overflow: hidden; width: 160px; background: var(--line2); }
 .battery i { display: block; height: 100%; }
 .tbl { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }

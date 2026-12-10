@@ -7,6 +7,7 @@
  *  - 排程方式「排隊」：佔用負責人的時間。同一人的排隊工項依序一個接一個做，順序由系統自動決定：
  *      趕期限（期限前 urgentDays 個工作天內要開始）→ 下游有其他人的工作在等 → 期限（含下游推回來的期限）先後 → 建立順序；
  *      同一人、同專案同群組的工作（例如同一次套用的範本）照建立順序做。
+ *      做完一步時，同一組的下一步如果不會比原本要做的下一項晚開始，就接著做（排第一的是趕期限的工作時不插隊）。
  *    第一項在等前置時，空檔內做得完的後面工項會先插進來做。
  *  - 排程方式「平行」：不佔用負責人的時間（例如監修外包），只看前置與最早開始。
  *  - 開始時間 = 下列最晚者：今天、最早開始、所有前置完成（+前置後間隔）、負責人手上前一項排隊工作做完。
@@ -260,7 +261,8 @@ var Engine = (function () {
       return (x.tier - y.tier) || ((x.due === null ? 1e9 : x.due) - (y.due === null ? 1e9 : y.due)) || (y.down - x.down) || (y.h - x.h);
     }
     // 同一個人、同專案同群組（例如同一個角色、同一次套用的範本）的工作照建立順序（＝範本步驟）做：
-    // 前面的步驟繼承後面步驟中最急的優先度，所以不會被後面的步驟插隊，整組仍依最急的那項跟其他工作比先後
+    // 前面的步驟繼承後面步驟中最急的優先度，所以不會被後面的步驟插隊，整組仍依最急的那項跟其他工作比先後。
+    // 另外做完一步時，同一組的下一步如果可以馬上接著做，就接著做（見下面「同一組的下一步」），整組做完才換別組
     var EFF = {}, grpOf = {};
     list.forEach(function (t) {
       if ((t.status !== '未開始' && t.status !== '暫停') || !t.owner || t.mode === '平行') return;
@@ -287,6 +289,14 @@ var Engine = (function () {
     Object.keys(queues).forEach(function (o) { queues[o].sort(cmpKey); });
     var head = {};
     Object.keys(queues).forEach(function (o) { head[o] = 0; });
+    // 每個人最後做的排隊工作（進行中的也算），用來讓同一組的下一步接著做
+    var last = {};
+    list.forEach(function (t) {
+      if (t.status !== '進行中' || t.mode === '平行' || !t.owner) return;
+      var r = R[t.id], l = last[t.owner];
+      if (r.endPos !== null && r.endPos !== undefined && (!l || r.endPos > R[l.id].endPos)) last[t.owner] = t;
+    });
+    var sameGrp = function (a, b) { return a && b && a.group && a.project === b.project && a.group === b.group; };
     var done = {};
     function predsReady(t) {
       for (var i = 0; i < t._preds.length; i++) if (R[t._preds[i]].endPos === null || R[t._preds[i]].endPos === undefined) return false;
@@ -325,7 +335,7 @@ var Engine = (function () {
           if (wait >= 1) R[t.id].warn.push('等協力人員有空：晚 ' + wait + ' 個工作天開始');
         }
         res = cal.advance(t.owner, Math.max(x, c, hc), dur);
-        cursor[t.owner] = res.end;
+        cursor[t.owner] = res.end; last[t.owner] = t;
         hs.forEach(function (h) { cursor[h] = Math.max(cursor[h] || 0, res.end); });
       }
       finish(t, res);
@@ -360,9 +370,20 @@ var Engine = (function () {
             if (cal.advance(o, sp, Math.max(num(x.days, 0), 0)).end <= pos + EPS) { pick = x; fill = t; pos = sp; break; }
           }
         }
+        // 同一組的下一步：不會比原本要做的下一項晚開始，就接著做；原本要做的是趕期限的工作時不插隊
+        if (last[o] && !sameGrp(pick, last[o]) && keyOf(pick.id).tier !== 0) {
+          for (var j = head[o]; j < q.length; j++) {
+            var y = q[j];
+            if (done[y.id] || !sameGrp(y, last[o]) || !predsReady(y)) continue;
+            var sy = startOf(y);
+            if (sy <= pos + EPS) { pick = y; pos = sy; fill = 'grp'; }
+            break;
+          }
+        }
         if (pos < bestPos) { best = pick; bestPos = pos; bestFill = fill; }
       });
-      if (best && bestFill) R[best.id].info2 = '趁等「' + (bestFill.title || bestFill.id) + '」的前置時，先用空檔做這項';
+      if (best && bestFill === 'grp') R[best.id].info2 = '接著做同一組（' + best.group + '）的下一步';
+      else if (best && bestFill) R[best.id].info2 = '趁等「' + (bestFill.title || bestFill.id) + '」的前置時，先用空檔做這項';
       if (best) { place(best); continue; }
       if (progress) continue;
       // 卡住了：先找前置都排好、只是排隊順序在後面的工項

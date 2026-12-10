@@ -76,6 +76,7 @@ var IC = {
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>',
   eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  pen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/></svg>',
   filter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>'
 };
 
@@ -775,7 +776,7 @@ function renderBoard(c) {
     var gdays = g.tasks.reduce(function (s, t) { return s + (Number(t.days) || 0); }, 0);
     var allPicked = g.tasks.every(function (t) { return S.picked[t.id]; });
     h += '<div class="bgrp' + (closed ? ' closed' : '') + '" data-g="' + esc(g.name) + '"><div class="grp-h"><button class="tg" data-tg="' + esc(key) + '" style="color:' + g.color + '">' + IC.chev + '</button>' +
-      '<span class="name" style="color:' + g.color + '">' + esc(g.name) + '</span><span class="cnt">' + g.tasks.length + ' 項・' + Math.round(gdays * 10) / 10 + ' 天</span>' + battery(g.tasks) + '</div>';
+      '<span class="name" style="color:' + g.color + '">' + esc(g.name) + '</span>' + (p.canEdit && g.name !== '未分群組' ? '<button class="ren" data-ren="' + esc(g.name) + '" title="改群組名稱">' + IC.pen + '</button>' : '') + '<span class="cnt">' + g.tasks.length + ' 項・' + Math.round(gdays * 10) / 10 + ' 天</span>' + battery(g.tasks) + '</div>';
     if (closed) { h += '</div>'; return; }
     var cols = boardCols();
     h += '<div style="overflow-x:auto"><table class="tbl cfg">' + colgroup(cols) + '<thead><tr><th></th><th><input type="checkbox" data-gpick="' + esc(g.name) + '"' + (allPicked ? ' checked' : '') + '></th>' +
@@ -912,11 +913,52 @@ function bindBoard(c, p) {
       if (hasCats()) popCategory(inp, '', create, true); else create('');
     });
   });
+  $$('[data-ren]', c).forEach(function (b) { b.addEventListener('click', function () { renameGroup(p, b.dataset.ren); }); });
   var ag = $('#addGroup');
   if (ag) ag.addEventListener('click', function () {
     var name = prompt('新群組名稱（例如角色名稱或版本）');
     if (!name || !name.trim()) return;
     openTask(null, { project: p.id, group: name.trim() });
+  });
+}
+
+/* 改群組名稱：這個專案裡（未封存的）這個群組的工項一起改，可以順便把工項名稱開頭的舊名稱換掉；Ctrl+Z 一次復原 */
+function renameGroup(p, old) {
+  if (S.preview) { toast(PREVIEW_MSG, true); return; }
+  var tasks = S.data.tasks.filter(function (t) { return t.project === p.id && t.group === old; });
+  var pre = tasks.filter(function (t) { return t.title.indexOf(old) === 0; });
+  var others = {}; S.data.tasks.forEach(function (t) { if (t.project === p.id && t.group && t.group !== old) others[t.group] = 1; });
+  var h = '<h3>改群組名稱</h3><div class="form"><label class="full">新名稱<input class="field" id="rgName" value="' + esc(old) + '"></label>' +
+    (pre.length ? '<label class="chk" style="grid-column:1/-1;flex-direction:row;font-size:13px"><input type="checkbox" id="rgTitle" checked>工項名稱開頭的「' + esc(old) + '」也一起改（' + pre.length + ' 項）</label>' : '') +
+    '<div class="hint" style="grid-column:1/-1">會改這個群組的 ' + tasks.length + ' 個工項；已封存的工項不動。改完可以按 Ctrl+Z 一次復原。</div><div class="hint" id="rgMerge" style="grid-column:1/-1;color:var(--warn)"></div></div>' +
+    '<div class="mfoot"><button class="btn" id="rgCancel">取消</button><button class="btn primary" id="rgGo">儲存</button></div>';
+  var m = modal(h), inp = $('#rgName', m);
+  inp.select();
+  var check = function () { var v = inp.value.trim(); $('#rgMerge', m).textContent = v !== old && others[v] ? '已經有叫「' + v + '」的群組，儲存後兩個群組會合併。' : ''; };
+  inp.addEventListener('input', check);
+  inp.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) $('#rgGo', m).click(); });
+  $('#rgCancel', m).addEventListener('click', closeModal);
+  $('#rgGo', m).addEventListener('click', function () {
+    var name = inp.value.trim(), withTitle = !!($('#rgTitle', m) && $('#rgTitle', m).checked);
+    if (!name) { toast('請填群組名稱', true); return; }
+    if (name === old) { closeModal(); return; }
+    var g = 'ren' + Date.now(), n = 0, errs = [];
+    busy(true);
+    tasks.reduce(function (pr, t) {
+      return pr.then(function () {
+        var cur = byId[t.id]; if (!cur) return;
+        var o = { id: cur.id, at: cur.at, group: name, _undoGroup: g };
+        if (withTitle && cur.title.indexOf(old) === 0) o.title = name + cur.title.slice(old.length);
+        return call('saveTask', o).then(function (r) { upsert(r.task); applyComputed(r.computed); n++; }).catch(function (e) { errs.push(cur.title + '：' + (e.message || e)); });
+      });
+    }, Promise.resolve()).then(function () {
+      busy(false); closeModal();
+      if (S.group === old) S.group = name;
+      var k0 = p.id + '|' + old; if (S.collapsed[k0]) { S.collapsed[p.id + '|' + name] = true; delete S.collapsed[k0]; remember(); }
+      render();
+      if (errs.length) toast('已改 ' + n + ' 項；' + errs.length + ' 項沒改成：' + errs.slice(0, 3).join('；'), true);
+      else toast('群組已改名為「' + name + '」（' + n + ' 項）');
+    });
   });
 }
 
